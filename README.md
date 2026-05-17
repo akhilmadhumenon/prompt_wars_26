@@ -1,3 +1,16 @@
+---
+title: LexGuard
+emoji: ⚖️
+colorFrom: indigo
+colorTo: purple
+sdk: gradio
+sdk_version: 5.0.0
+app_file: app.py
+pinned: false
+license: mit
+short_description: Adversarial multi-agent contract analyzer with Cloud Vision OCR
+---
+
 # LexGuard - AI Rights & Contract Intelligence
 
 > Most contract AI tools **summarize**. LexGuard **simulates the fight**.
