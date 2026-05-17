@@ -1,0 +1,61 @@
+FREELANCE SERVICES AGREEMENT
+
+This Freelance Services Agreement ("Agreement") is entered into by and between Acme Innovations Inc., a Delaware corporation ("Company"), and the undersigned independent contractor ("Contractor"), effective as of the date of last signature below.
+
+1. SERVICES
+1.1 Contractor agrees to provide software development, design, consultation, and any related services as may be requested by Company from time to time, in Company's sole discretion. The scope of Services may be changed, expanded, or modified at any time without additional compensation.
+1.2 Contractor shall be available to perform Services on demand, including evenings, weekends, and holidays, as reasonably required by Company.
+
+2. COMPENSATION
+2.1 Company shall pay Contractor at the rate set forth in Exhibit A, payable within ninety (90) days of receipt of a properly submitted invoice.
+2.2 Company reserves the right, in its sole discretion, to withhold, reduce, or offset any payment due to Contractor for any reason, including but not limited to perceived deficiencies in the work product.
+2.3 All travel, equipment, software licenses, and other expenses incurred by Contractor in performing the Services shall be borne solely by Contractor and are not reimbursable.
+
+3. INTELLECTUAL PROPERTY
+3.1 Contractor hereby irrevocably assigns to Company all right, title, and interest in and to any and all inventions, works of authorship, ideas, concepts, methods, processes, designs, and other intellectual property conceived, created, developed, or reduced to practice by Contractor during the term of this Agreement and for a period of two (2) years thereafter, whether or not related to the Services and whether or not created using Company resources.
+3.2 Contractor agrees that any pre-existing intellectual property used in connection with the Services shall be deemed licensed to Company on a perpetual, irrevocable, royalty-free, worldwide basis with the right to sublicense.
+
+4. NON-COMPETE AND NON-SOLICITATION
+4.1 During the term of this Agreement and for a period of three (3) years following termination for any reason, Contractor shall not, directly or indirectly, engage in, own, manage, operate, control, be employed by, or provide consulting services to any business that competes, in any geographic area, with any current or planned business of Company.
+4.2 During the term and for a period of two (2) years thereafter, Contractor shall not solicit, hire, or attempt to hire any employee, contractor, customer, supplier, or business partner of Company.
+
+5. CONFIDENTIALITY
+5.1 Contractor acknowledges that, in the course of performing the Services, Contractor may have access to Confidential Information. Contractor agrees to maintain such information in strict confidence in perpetuity.
+5.2 Contractor shall return all Confidential Information upon termination, and Company may, at its discretion, conduct a forensic examination of any device used by Contractor to verify compliance.
+
+6. INDEMNIFICATION AND LIABILITY
+6.1 Contractor shall indemnify, defend, and hold harmless Company, its officers, directors, employees, agents, affiliates, and successors from and against any and all claims, damages, losses, liabilities, costs, and expenses (including attorneys' fees) of any kind arising out of or relating to (a) the Services, (b) Contractor's acts or omissions, (c) any breach of this Agreement, or (d) any third-party claim, regardless of cause.
+6.2 Company's aggregate liability to Contractor under this Agreement shall in no event exceed One Hundred US Dollars (US$100). Company shall not be liable for any indirect, incidental, special, consequential, or punitive damages.
+
+7. TERMINATION
+7.1 Company may terminate this Agreement at any time, with or without cause, with no notice and no further obligation to Contractor, including no obligation to pay for work in progress.
+7.2 Contractor may terminate this Agreement only with one hundred eighty (180) days' prior written notice. Termination by Contractor shall result in forfeiture of all unpaid compensation.
+7.3 Sections 3 (Intellectual Property), 4 (Non-Compete), 5 (Confidentiality), 6 (Indemnification), 8 (Dispute Resolution), and 9 (Modifications) shall survive termination indefinitely.
+
+8. DISPUTE RESOLUTION
+8.1 Any dispute arising out of or relating to this Agreement shall be resolved exclusively by binding arbitration administered by an arbitrator selected by Company in Wilmington, Delaware. The Contractor waives any right to a jury trial, to participate in any class action, and to seek injunctive relief.
+8.2 Each party shall bear its own costs except that Contractor shall pay all arbitration fees, administrative costs, and Company's reasonable attorneys' fees regardless of outcome.
+
+9. MODIFICATIONS
+9.1 Company may modify the terms of this Agreement at any time by posting the updated terms on its website or sending notice by email. Continued performance of Services by Contractor after such notice shall constitute acceptance of the modified terms.
+
+10. DATA AND MONITORING
+10.1 Contractor consents to Company monitoring all communications, files, keystrokes, and activities on any device used to perform the Services, including personal devices, and to Company collecting, storing, processing, and sharing such data with third parties for any purpose.
+
+11. GENERAL
+11.1 This Agreement shall be governed by the laws of the State of Delaware without regard to conflict of laws principles.
+11.2 If any provision is held unenforceable, the remaining provisions shall remain in full force and effect.
+11.3 This Agreement constitutes the entire agreement between the parties and supersedes all prior agreements.
+
+IN WITNESS WHEREOF, the parties have executed this Agreement as of the date last signed below.
+
+Acme Innovations Inc.
+By: _____________________
+Name:
+Title:
+Date:
+
+Contractor
+Signature: _____________________
+Printed Name:
+Date:
