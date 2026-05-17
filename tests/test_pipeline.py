@@ -4,14 +4,10 @@ batch fallback, and the end-to-end happy path without spending API quota.
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
 
 import pipeline
 from parser import Clause
-
 
 # -------- Aggregation ---------
 
@@ -83,9 +79,7 @@ def test_aggregate_only_non_substantive_returns_low_zero():
 
 
 def test_populate_from_combined_marks_non_substantive_and_short_circuits():
-    clause = pipeline.ClauseAnalysis(
-        clause_id=1, text="1.", page=1, heading=None
-    )
+    clause = pipeline.ClauseAnalysis(clause_id=1, text="1.", page=1, heading=None)
     populated = pipeline._populate_from_combined(
         clause, {"classifier": {"is_substantive": False, "category": "general"}}
     )
@@ -96,9 +90,7 @@ def test_populate_from_combined_marks_non_substantive_and_short_circuits():
 
 
 def test_populate_from_combined_clamps_severity_into_range():
-    clause = pipeline.ClauseAnalysis(
-        clause_id=1, text="real clause", page=1, heading=None
-    )
+    clause = pipeline.ClauseAnalysis(clause_id=1, text="real clause", page=1, heading=None)
     populated = pipeline._populate_from_combined(
         clause,
         {
@@ -119,9 +111,7 @@ def test_populate_from_combined_clamps_severity_into_range():
 
 
 def test_populate_from_combined_handles_empty_dict():
-    clause = pipeline.ClauseAnalysis(
-        clause_id=1, text="clause", page=1, heading=None
-    )
+    clause = pipeline.ClauseAnalysis(clause_id=1, text="clause", page=1, heading=None)
     populated = pipeline._populate_from_combined(clause, {})
     # Falls through with safe defaults
     assert populated.severity == 1
@@ -150,9 +140,7 @@ def test_analyse_document_end_to_end_with_mocked_gemini(monkeypatch, fake_text):
         Clause(id=3, text="3. IP\nContractor assigns all IP to Company forever.", page=1),
     ]
 
-    monkeypatch.setattr(
-        "pipeline.parse_document", lambda name, data: (fake_text, fake_clauses)
-    )
+    monkeypatch.setattr("pipeline.parse_document", lambda name, data: (fake_text, fake_clauses))
 
     monkeypatch.setattr(
         "agents.classify_doc_type",
@@ -170,7 +158,11 @@ def test_analyse_document_end_to_end_with_mocked_gemini(monkeypatch, fake_text):
             {
                 "clause_id": cid,
                 "classifier": {
-                    "category": "liability" if cid == 2 else "intellectual_property" if cid == 3 else "general",
+                    "category": "liability"
+                    if cid == 2
+                    else "intellectual_property"
+                    if cid == 3
+                    else "general",
                     "is_substantive": True,
                     "plain_summary": "...",
                 },

@@ -17,8 +17,9 @@ import hashlib
 import logging
 import os
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from typing import Any, Callable, Optional
+from typing import Any
 
 import agents
 from parser import Clause, parse_document
@@ -33,8 +34,8 @@ _RISK_POINTS = {1: 0, 2: 1, 3: 3, 4: 7, 5: 12}  # weighted contribution to overa
 class ClauseAnalysis:
     clause_id: int
     text: str
-    page: Optional[int]
-    heading: Optional[str]
+    page: int | None
+    heading: str | None
     category: str = "general"
     sub_category: str = ""
     plain_summary: str = ""
@@ -117,9 +118,7 @@ def _populate_from_combined(base: ClauseAnalysis, combined: dict) -> ClauseAnaly
     return base
 
 
-def _analyse_one_clause(
-    clause: Clause, doc_type: str, user_role: str
-) -> ClauseAnalysis:
+def _analyse_one_clause(clause: Clause, doc_type: str, user_role: str) -> ClauseAnalysis:
     """Single-clause fallback path - 1 Gemini call per clause."""
     base = ClauseAnalysis(
         clause_id=clause.id,
@@ -131,9 +130,7 @@ def _analyse_one_clause(
     return _populate_from_combined(base, combined)
 
 
-def _analyse_batch(
-    batch: list[Clause], doc_type: str, user_role: str
-) -> list[ClauseAnalysis]:
+def _analyse_batch(batch: list[Clause], doc_type: str, user_role: str) -> list[ClauseAnalysis]:
     """Analyse a batch of clauses in a SINGLE Gemini call. Falls back to per-clause
     if the batch response is malformed or missing entries."""
     inputs = [(c.id, c.text) for c in batch]
@@ -181,7 +178,7 @@ def _aggregate(clauses: list[ClauseAnalysis]) -> tuple[int, str, dict]:
     elif any(c.severity == 4 for c in substantive):
         raw = max(raw, 55)
 
-    score = int(round(min(100, raw)))
+    score = round(min(100, raw))
     if score >= 75:
         label = "Critical"
     elif score >= 50:
@@ -208,7 +205,7 @@ def analyse_document(
     filename: str,
     *,
     max_clauses: int = 30,
-    progress_cb: Optional[Callable[[float, str], None]] = None,
+    progress_cb: Callable[[float, str], None] | None = None,
 ) -> DocAnalysis:
     """Run the full pipeline. `progress_cb(fraction, msg)` is optional."""
     file_hash = _hash_bytes(file_bytes)
@@ -222,7 +219,8 @@ def analyse_document(
     full_text, clauses = parse_document(filename, file_bytes)
     if not clauses:
         raise ValueError(
-            "Could not extract any text from this file. If it is a scanned PDF, OCR may be unavailable."
+            "Could not extract any text from this file. "
+            "If it is a scanned PDF, OCR may be unavailable.",
         )
 
     # Classify document
@@ -238,7 +236,7 @@ def analyse_document(
     # Cap clauses for demo timing - keep the longest (most substantive) ones
     if len(clauses) > max_clauses:
         sorted_clauses = sorted(clauses, key=lambda c: len(c.text), reverse=True)
-        kept = set(c.id for c in sorted_clauses[:max_clauses])
+        kept = {c.id for c in sorted_clauses[:max_clauses]}
         clauses = [c for c in clauses if c.id in kept]
 
     # Group clauses into batches and run each batch in a single Gemini call.
@@ -249,7 +247,7 @@ def analyse_document(
         clauses[i : i + batch_size] for i in range(0, len(clauses), batch_size)
     ]
 
-    results: list[Optional[ClauseAnalysis]] = [None] * len(clauses)
+    results: list[ClauseAnalysis | None] = [None] * len(clauses)
     id_to_index = {c.id: i for i, c in enumerate(clauses)}
     started_at = time.time()
 
@@ -266,8 +264,8 @@ def analyse_document(
                     idx = id_to_index.get(analysis.clause_id)
                     if idx is not None:
                         results[idx] = analysis
-            except Exception as e:
-                log.exception("batch analysis crashed: %s", e)
+            except Exception:
+                log.exception("batch analysis crashed")
                 continue
             done_batches += 1
             if progress_cb:

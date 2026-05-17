@@ -10,55 +10,73 @@ import json
 import logging
 import os
 import re
+import threading
 import time
-from typing import Any, Optional
+from typing import Any
 
 import google.generativeai as genai
 from google.api_core import exceptions as gax_exceptions
-import threading
 
 import prompts
+
+try:
+    from dotenv import load_dotenv
+except ImportError:  # pragma: no cover
+    load_dotenv = None  # type: ignore[assignment]
 
 log = logging.getLogger("lexguard.agents")
 
 _MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-_GENAI_CONFIGURED = False
 
-# ---------------- Global rate limiter ----------------
-# Free tier: 15 RPM on gemini-2.5-flash-lite. We cap at 14 to leave headroom and
-# avoid 429s entirely. All Gemini calls go through this limiter.
-_RATE_RPM = int(os.getenv("GEMINI_RPM", "14"))
-_RATE_LOCK = threading.Lock()
-_RATE_LAST: list[float] = []  # rolling window of recent call timestamps
+
+class _GeminiState:
+    """Mutable singleton that owns Gemini configuration + rate-limit state.
+
+    Avoids `global` statements while keeping the simple module-level call sites.
+    """
+
+    def __init__(self, rpm: int) -> None:
+        self.rpm = rpm
+        self.lock = threading.Lock()
+        self.recent_calls: list[float] = []  # rolling 60s window
+        self.configured = False
+        self.last_key: str | None = None
+
+    def rate_limit_wait(self) -> None:
+        """Block until we're under `rpm` calls in the last 60 seconds."""
+        while True:
+            with self.lock:
+                now = time.time()
+                cutoff = now - 60.0
+                self.recent_calls = [t for t in self.recent_calls if t > cutoff]
+                if len(self.recent_calls) < self.rpm:
+                    self.recent_calls.append(now)
+                    return
+                sleep_for = max(0.05, 60.0 - (now - self.recent_calls[0]) + 0.1)
+            time.sleep(min(sleep_for, 5.0))
+
+
+# Free tier: 15 RPM on gemini-2.5-flash. We cap at GEMINI_RPM (default 14) to
+# leave headroom and avoid 429s. All Gemini calls go through this limiter.
+_STATE = _GeminiState(rpm=int(os.getenv("GEMINI_RPM", "14")))
 
 
 def _rate_limit_wait() -> None:
-    """Block until we are below the per-minute call quota."""
-    while True:
-        with _RATE_LOCK:
-            now = time.time()
-            cutoff = now - 60.0
-            global _RATE_LAST
-            _RATE_LAST = [t for t in _RATE_LAST if t > cutoff]
-            if len(_RATE_LAST) < _RATE_RPM:
-                _RATE_LAST.append(now)
-                return
-            sleep_for = max(0.05, 60.0 - (now - _RATE_LAST[0]) + 0.1)
-        time.sleep(min(sleep_for, 5.0))
-
-
-_LAST_KEY_USED: Optional[str] = None
+    """Module-level shim kept for backwards compatibility with existing callers."""
+    _STATE.rate_limit_wait()
 
 
 def _resolve_api_key() -> str:
-    """Read the API key from env on every call so users can hot-swap rate-limited keys
-    without restarting the app. Reload .env each time too in case the file changed."""
-    try:
-        from dotenv import load_dotenv
+    """Resolve the Gemini API key from env on every call.
 
-        load_dotenv(override=True)
-    except Exception:
-        pass
+    We re-read on each call (and re-load .env) so the user can hot-swap a
+    rate-limited key into .env without restarting the app.
+    """
+    if load_dotenv is not None:
+        try:
+            load_dotenv(override=True)
+        except OSError:  # malformed .env, missing perms - fall through to env vars
+            log.warning("could not reload .env; falling back to existing env vars")
     return (
         os.getenv("GEMINI_API_KEY_FREE")
         or os.getenv("GEMINI_API_KEY")
@@ -69,18 +87,18 @@ def _resolve_api_key() -> str:
 
 
 def _ensure_configured() -> None:
-    global _GENAI_CONFIGURED, _LAST_KEY_USED
+    """Ensure the Gemini SDK is configured; reconfigure if the user swapped the key."""
     api_key = _resolve_api_key()
     if not api_key:
         raise RuntimeError(
             "No API key found. Set GEMINI_API_KEY (or GOOGLE_API_KEY / GCP_API_KEY) "
-            "in your .env file or HF Space secrets."
+            "in your .env file or HF Space secrets.",
         )
-    if api_key != _LAST_KEY_USED:
+    if api_key != _STATE.last_key:
         genai.configure(api_key=api_key)
-        _LAST_KEY_USED = api_key
+        _STATE.last_key = api_key
         log.info("Gemini configured with key prefix %s... (len %d)", api_key[:6], len(api_key))
-    _GENAI_CONFIGURED = True
+    _STATE.configured = True
 
 
 def _model(temperature: float = 0.2, json_mode: bool = True, max_tokens: int = 8192):
@@ -99,7 +117,7 @@ def _strip_code_fence(s: str) -> str:
     return s.strip()
 
 
-def _parse_json(text: str) -> Optional[dict]:
+def _parse_json(text: str) -> dict | None:
     if not text:
         return None
     cleaned = _strip_code_fence(text)
@@ -144,7 +162,7 @@ def call_gemini_json(
 
     On 429 rate-limit errors we honour the server-suggested retry_delay (capped to 30s).
     """
-    last_err: Optional[Exception] = None
+    last_err: Exception | None = None
     for attempt in range(retries + 1):
         try:
             _rate_limit_wait()

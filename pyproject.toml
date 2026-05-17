@@ -1,0 +1,87 @@
+[project]
+name = "lexguard"
+version = "0.1.0"
+description = "Adversarial multi-agent contract analyzer with Cloud Vision OCR"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Akhil M Menon" }]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-exclude = [".venv", "venv", ".gradio", "flagged", "samples"]
+
+[tool.ruff.lint]
+# Selected rule families:
+#   E/W   - pycodestyle errors
+#   F     - pyflakes (unused imports, etc.)
+#   I     - isort (import order)
+#   B     - bugbear (common Python pitfalls)
+#   C4    - comprehensions
+#   UP    - pyupgrade (PEP 585/604 modern type hints)
+#   SIM   - simplify (idiomatic refactors)
+#   RUF   - ruff-specific
+#   PERF  - perflint (perf anti-patterns)
+#   PL    - pylint (subset)
+#   S     - bandit security checks
+#   TRY   - tryceratops (cleaner exception handling)
+select = ["E", "W", "F", "I", "B", "C4", "UP", "SIM", "RUF", "PERF", "PL", "S", "TRY"]
+ignore = [
+    "PLR0913",  # too-many-arguments: pragmatic for ~factory funcs
+    "PLR0912",  # too-many-branches: aggregation funcs are fine
+    "PLR0915",  # too-many-statements: build_app is one-shot UI wiring
+    "PLR2004",  # magic-value-comparison: severity ints (1-5) are deliberate
+    "TRY003",   # raise-vanilla-args: cleaner than custom Exception subclasses for one-offs
+    "TRY400",   # logger.exception preferred but logger.error is fine in non-handler branches
+    "S104",     # hardcoded-bind-all-interfaces: 0.0.0.0 is correct for Gradio in containers
+    "S110",     # try-except-pass: deliberate in best-effort optional-dep paths
+    "BLE001",   # blind-except: deliberate at process boundaries (LLM JSON parse, OCR)
+    "PERF203",  # try-except-in-loop: low-volume loops, clarity > micro-perf
+    "EM101",    # raw-string-in-exception: short-form errors are fine
+    "EM102",
+]
+unfixable = []
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = [
+    "S101",     # assert is the whole point of pytest
+    "PLR2004",  # magic numbers in test fixtures are fine
+    "ANN",      # type hints in tests are noise
+    "D",        # docstrings in tests are noise
+]
+"build_samples.py" = ["T201"]  # print() is the point in a CLI utility
+"prompts.py" = ["E501"]        # prompt strings are intentionally long; line-wrapping changes prompt semantics
+"parser.py" = ["PLC0415"]      # lazy imports are deliberate: optional OCR deps
+"app.py" = [
+    "E501",                    # long literal HTML/markdown strings are clearer kept on one line
+    "B008",                    # gr.Progress() in default-arg is the canonical Gradio pattern
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+
+[tool.pytest.ini_options]
+minversion = "7.0"
+testpaths = ["tests"]
+addopts = "-q --strict-markers --strict-config"
+filterwarnings = [
+    "ignore::DeprecationWarning:google.api_core.*",
+    "ignore::FutureWarning:google.api_core.*",
+]
+
+[tool.coverage.run]
+source = ["agents", "app", "parser", "pipeline", "prompts"]
+omit = ["tests/*", ".venv/*", "build_samples.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+exclude_lines = [
+    "pragma: no cover",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+]

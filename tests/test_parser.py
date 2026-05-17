@@ -45,8 +45,10 @@ def test_split_returns_chunks_for_numbered_headings():
 def test_split_falls_back_to_paragraph_split_for_unstructured_text():
     text = (
         "The first paragraph contains the parties and effective date for this contract.\n\n"
-        "The second paragraph describes the scope of work in reasonable detail for the agreement.\n\n"
-        "The third paragraph covers payment terms, milestones, and invoicing requirements between parties."
+        "The second paragraph describes the scope of work in reasonable detail "
+        "for the agreement.\n\n"
+        "The third paragraph covers payment terms, milestones, "
+        "and invoicing requirements between parties."
     )
     chunks = _split_into_clauses(text)
     assert len(chunks) == 3, f"expected 3 chunks, got {len(chunks)}: {chunks}"

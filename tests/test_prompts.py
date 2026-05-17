@@ -90,9 +90,7 @@ def test_combined_prompt_formats():
 
 
 def test_batch_prompt_formats_with_n_clauses():
-    blocks = "\n\n".join(
-        f"[CLAUSE id={i+1}]\nClause text {i+1}.\n[/CLAUSE]" for i in range(5)
-    )
+    blocks = "\n\n".join(f"[CLAUSE id={i + 1}]\nClause text {i + 1}.\n[/CLAUSE]" for i in range(5))
     rendered = _render(
         prompts.BATCH_COMBINED_PROMPT,
         n=5,

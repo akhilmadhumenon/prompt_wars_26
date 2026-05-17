@@ -11,7 +11,6 @@ import logging
 import os
 import tempfile
 from pathlib import Path
-from typing import Optional
 
 import gradio as gr
 import pandas as pd
@@ -39,6 +38,11 @@ _SEVERITY_LABEL = {1: "Info", 2: "Low", 3: "Medium", 4: "High", 5: "Critical"}
 
 
 def _risk_gauge(score: int, label: str) -> go.Figure:
+    """Render the overall-risk gauge.
+
+    Severity is conveyed three ways for accessibility: numeric score (0-100),
+    text label (Low/Moderate/High/Critical), and color band on the gauge.
+    """
     fig = go.Figure(
         go.Indicator(
             mode="gauge+number",
@@ -62,7 +66,11 @@ def _risk_gauge(score: int, label: str) -> go.Figure:
             },
         )
     )
-    fig.update_layout(height=280, margin=dict(l=20, r=20, t=40, b=20))
+    fig.update_layout(
+        height=280,
+        margin={"l": 20, "r": 20, "t": 40, "b": 20},
+        title={"text": f"Risk gauge: {label} ({score}/100)"},
+    )
     return fig
 
 
@@ -85,7 +93,7 @@ def _category_chart(category_counts: dict) -> go.Figure:
     fig.update_layout(
         barmode="stack",
         height=320,
-        margin=dict(l=20, r=20, t=40, b=80),
+        margin={"l": 20, "r": 20, "t": 40, "b": 80},
         title="Clauses by Category and Severity",
         xaxis_tickangle=-30,
         legend_title_text="Severity",
@@ -94,23 +102,31 @@ def _category_chart(category_counts: dict) -> go.Figure:
 
 
 def _clauses_dataframe(d: DocAnalysis) -> pd.DataFrame:
-    rows = []
-    for c in d.clauses:
-        rows.append(
-            {
-                "ID": c.clause_id,
-                "Severity": f"{c.severity} - {_SEVERITY_LABEL.get(c.severity, '')}",
-                "Category": c.category,
-                "Sub-category": c.sub_category,
-                "Verdict": c.one_line_verdict or c.plain_summary,
-                "Page": c.page or "-",
-            }
-        )
+    rows = [
+        {
+            "ID": c.clause_id,
+            "Severity": f"{c.severity} - {_SEVERITY_LABEL.get(c.severity, '')}",
+            "Category": c.category,
+            "Sub-category": c.sub_category,
+            "Verdict": c.one_line_verdict or c.plain_summary,
+            "Page": c.page or "-",
+        }
+        for c in d.clauses
+    ]
     return pd.DataFrame(rows)
 
 
 def _clauses_html(d: DocAnalysis) -> str:
-    """Color-coded, expandable clause cards rendered as HTML."""
+    """Color-coded, expandable clause cards rendered as HTML.
+
+    Accessibility:
+    - Each card is a `<section role="article">` with a unique `aria-labelledby`
+      pointing at its heading. Severity is encoded as both color AND a numeric
+      value AND a text label (Info/Low/Medium/High/Critical) so colour-blind
+      users get the same information.
+    - The severity pill carries an `aria-label` describing severity in words.
+    - All `<details>` elements are native HTML and keyboard-accessible.
+    """
     parts = [
         "<style>"
         ".lg-card{border-left:6px solid #ccc;background:var(--block-background-fill,#fafafa);"
@@ -122,83 +138,105 @@ def _clauses_html(d: DocAnalysis) -> str:
         "font-size:12px;margin:6px 0;}"
         ".lg-card details{margin-top:8px;}"
         ".lg-card summary{cursor:pointer;font-weight:600;font-size:13px;}"
-        ".lg-card .lg-quote{font-style:italic;color:#444;border-left:3px solid #999;padding-left:8px;margin:6px 0;}"
+        ".lg-card summary:focus{outline:2px solid #2563eb;outline-offset:2px;border-radius:4px;}"
+        ".lg-card .lg-quote{font-style:italic;color:#444;border-left:3px solid #999;"
+        "padding-left:8px;margin:6px 0;}"
         ".lg-card .lg-section{margin-top:6px;font-size:13px;}"
         ".lg-card .lg-section b{display:inline-block;min-width:140px;}"
-        "</style>"
+        ".lg-flag{background:#fee2e2;color:#991b1b;padding:2px 8px;border-radius:999px;"
+        "font-size:11px;margin-right:4px;display:inline-block;}"
+        "</style>",
+        '<div role="list" aria-label="Risk-analysed contract clauses">',
     ]
     for c in d.clauses:
         if not c.is_substantive and c.severity <= 1:
             continue  # hide pure boilerplate
         color = _COLOR_HEX.get(c.color, "#888")
-        head = c.heading or f"Clause {c.clause_id}"
+        sev_label = _SEVERITY_LABEL.get(c.severity, "")
         clause_text = (c.text or "").strip().replace("<", "&lt;").replace(">", "&gt;")
         quote = (c.key_quote or "").strip().replace("<", "&lt;").replace(">", "&gt;")
         adv_red = c.advocate.get("red_flags") or [] if isinstance(c.advocate, dict) else []
         worst = c.advocate.get("worst_case_scenario", "") if isinstance(c.advocate, dict) else ""
         norm = c.counterparty.get("industry_norm", "") if isinstance(c.counterparty, dict) else ""
         defens = c.counterparty.get("defensibility", "") if isinstance(c.counterparty, dict) else ""
-        within = c.counterparty.get("is_within_norm", None) if isinstance(c.counterparty, dict) else None
+        within = (
+            c.counterparty.get("is_within_norm")
+            if isinstance(c.counterparty, dict)
+            else None
+        )
+
+        heading_id = f"lg-clause-{c.clause_id}-h"
+        sev_aria = f"Severity {c.severity} of 5 ({sev_label}). Category: {c.category}."
 
         flags_html = ""
         if adv_red:
             flags_html = " ".join(
-                f"<span style='background:#fee2e2;color:#991b1b;padding:2px 8px;"
-                f"border-radius:999px;font-size:11px;margin-right:4px;'>{f}</span>"
+                f"<span class='lg-flag' role='listitem' aria-label='Red flag: {f}'>{f}</span>"
                 for f in adv_red[:6]
             )
 
-        parts.append(
-            f"<div class='lg-card' style='border-left-color:{color};'>"
-            f"<h4>"
-            f"<span class='lg-pill' style='background:{color};'>"
-            f"Sev {c.severity} - {_SEVERITY_LABEL.get(c.severity, '')}</span>"
-            f"<span style='color:#666;'>#{c.clause_id} - {c.category}"
-            + (f" / {c.sub_category}" if c.sub_category else "")
-            + (f" - p.{c.page}" if c.page else "")
-            + "</span></h4>"
-            f"<div style='font-size:14px;font-weight:500;margin:6px 0;'>{c.one_line_verdict or c.plain_summary}</div>"
-            + (f"<div class='lg-quote'>&ldquo;{quote}&rdquo;</div>" if quote else "")
-            + (f"<div class='lg-section'>{flags_html}</div>" if flags_html else "")
-            + "<details>"
-            + "<summary>Full reasoning &amp; redline</summary>"
-            + (
-                f"<div class='lg-section'><b>Why it matters:</b> {c.detailed_explanation}</div>"
-                if c.detailed_explanation
-                else ""
-            )
-            + (
-                f"<div class='lg-section'><b>Worst case:</b> {worst}</div>"
-                if worst
-                else ""
-            )
-            + (
-                f"<div class='lg-section'><b>Industry norm:</b> {norm}"
-                + (f" (within norm: {within})" if within is not None else "")
-                + (f" - defensibility: {defens}" if defens else "")
-                + "</div>"
-                if norm
-                else ""
-            )
-            + (
-                f"<div class='lg-section'><b>Negotiation ask:</b> {c.negotiation_ask}</div>"
-                if c.negotiation_ask
-                else ""
-            )
-            + (
-                f"<div class='lg-section'><b>Suggested redline:</b><pre>{c.redlined_alternative}</pre></div>"
-                if c.redlined_alternative
-                else ""
-            )
-            + f"<details style='margin-top:8px;'><summary style='font-size:12px;color:#666;'>Original clause text</summary><pre>{clause_text}</pre></details>"
-            + "</details>"
-            + "</div>"
+        category_label = c.category + (f" / {c.sub_category}" if c.sub_category else "")
+        page_suffix = f" - p.{c.page}" if c.page else ""
+
+        card = (
+            f"<section class='lg-card' style='border-left-color:{color};' "
+            f"role='article' aria-labelledby='{heading_id}'>"
+            f"<h4 id='{heading_id}'>"
+            f"<span class='lg-pill' style='background:{color};' "
+            f"role='img' aria-label='{sev_aria}'>"
+            f"Sev {c.severity} - {sev_label}</span>"
+            f"<span style='color:#666;'>#{c.clause_id} - {category_label}{page_suffix}</span>"
+            f"</h4>"
+            f"<div style='font-size:14px;font-weight:500;margin:6px 0;'>"
+            f"{c.one_line_verdict or c.plain_summary}</div>"
         )
+        if quote:
+            card += (
+                f"<blockquote class='lg-quote' aria-label='Key quote from clause'>"
+                f"&ldquo;{quote}&rdquo;</blockquote>"
+            )
+        if flags_html:
+            card += (
+                f"<div class='lg-section' role='list' aria-label='Red-flag tags'>"
+                f"{flags_html}</div>"
+            )
+        card += "<details><summary>Full reasoning &amp; redline</summary>"
+        if c.detailed_explanation:
+            card += (
+                f"<div class='lg-section'><b>Why it matters:</b> {c.detailed_explanation}</div>"
+            )
+        if worst:
+            card += f"<div class='lg-section'><b>Worst case:</b> {worst}</div>"
+        if norm:
+            within_str = f" (within norm: {within})" if within is not None else ""
+            defens_str = f" - defensibility: {defens}" if defens else ""
+            card += (
+                f"<div class='lg-section'><b>Industry norm:</b> {norm}"
+                f"{within_str}{defens_str}</div>"
+            )
+        if c.negotiation_ask:
+            card += f"<div class='lg-section'><b>Negotiation ask:</b> {c.negotiation_ask}</div>"
+        if c.redlined_alternative:
+            card += (
+                f"<div class='lg-section'><b>Suggested redline:</b>"
+                f"<pre aria-label='Suggested redline alternative for clause "
+                f"{c.clause_id}'>{c.redlined_alternative}</pre></div>"
+            )
+        card += (
+            f"<details style='margin-top:8px;'>"
+            f"<summary style='font-size:12px;color:#666;'>Original clause text</summary>"
+            f"<pre aria-label='Original clause text'>{clause_text}</pre></details>"
+            f"</details></section>"
+        )
+        parts.append(card)
+    parts.append("</div>")
     return "".join(parts)
 
 
 def _negotiation_md(d: DocAnalysis) -> str:
-    rows = [c for c in d.clauses if c.severity >= 3 and (c.redlined_alternative or c.negotiation_ask)]
+    rows = [
+        c for c in d.clauses if c.severity >= 3 and (c.redlined_alternative or c.negotiation_ask)
+    ]
     if not rows:
         return "### No high-risk clauses found - this contract looks reasonable as written."
     md = [
@@ -219,7 +257,7 @@ def _negotiation_md(d: DocAnalysis) -> str:
 
 def _markdown_report(d: DocAnalysis) -> str:
     md = [
-        f"# LexGuard Risk Report",
+        "# LexGuard Risk Report",
         f"**Document:** {d.title_guess}",
         f"**Type:** `{d.doc_type}` | **Your role:** `{d.user_role}`",
         f"**Parties:** {', '.join(d.parties_guess) if d.parties_guess else 'Not detected'}",
@@ -271,14 +309,14 @@ def _clauses_block_for_chat(d: DocAnalysis) -> str:
 def _empty_outputs():
     return (
         gr.update(visible=False),  # results_block
-        None,                      # state
+        None,  # state
         _risk_gauge(0, "-"),
         _category_chart({}),
-        "",                        # clauses_html
-        "",                        # negotiation_md
-        "",                        # report_md
-        gr.update(value=None),     # report_file
-        "",                        # status
+        "",  # clauses_html
+        "",  # negotiation_md
+        "",  # report_md
+        gr.update(value=None),  # report_file
+        "",  # status
     )
 
 
@@ -286,35 +324,36 @@ _MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB hard cap before we touch Gemini
 _ALLOWED_SUFFIXES = {".pdf", ".docx"}
 
 
-def analyse_handler(file_obj, progress=gr.Progress(track_tqdm=False)):
+def _validate_upload(file_obj) -> tuple[Path | None, str | None]:
+    """Validate the user's upload. Returns (path, None) on success or (None, error_msg)."""
     if file_obj is None:
-        empty = _empty_outputs()
-        return (*empty[:-1], "Please upload a contract first.")
-
+        return None, "Please upload a contract first."
     path = Path(file_obj.name if hasattr(file_obj, "name") else file_obj)
     if not path.exists():
-        empty = _empty_outputs()
-        return (*empty[:-1], "File not found.")
+        return None, "File not found."
     if path.suffix.lower() not in _ALLOWED_SUFFIXES:
-        empty = _empty_outputs()
-        return (*empty[:-1], "Only .pdf and .docx files are supported.")
+        return None, "Only .pdf and .docx files are supported."
     file_size = path.stat().st_size
-    if file_size > _MAX_FILE_BYTES:
-        empty = _empty_outputs()
-        size_mb = file_size / (1024 * 1024)
-        return (*empty[:-1], f"File too large ({size_mb:.1f} MB). Maximum is 10 MB.")
     if file_size == 0:
+        return None, "File is empty."
+    if file_size > _MAX_FILE_BYTES:
+        size_mb = file_size / (1024 * 1024)
+        return None, f"File too large ({size_mb:.1f} MB). Maximum is 10 MB."
+    return path, None
+
+
+def analyse_handler(file_obj, progress=gr.Progress(track_tqdm=False)):
+    path, err = _validate_upload(file_obj)
+    if err is not None:
         empty = _empty_outputs()
-        return (*empty[:-1], "File is empty.")
+        return (*empty[:-1], err)
     data = path.read_bytes()
 
     def _cb(frac, msg):
         progress(frac, desc=msg)
 
     try:
-        analysis = pipeline.analyse_document(
-            data, path.name, progress_cb=_cb, max_clauses=25
-        )
+        analysis = pipeline.analyse_document(data, path.name, progress_cb=_cb, max_clauses=25)
     except Exception as e:
         log.exception("analysis failed")
         empty = _empty_outputs()
@@ -347,7 +386,7 @@ def analyse_handler(file_obj, progress=gr.Progress(track_tqdm=False)):
 def _msgs_to_tuples(history: list) -> list[tuple[str, str]]:
     """Convert openai-style messages history into (user, assistant) pairs for the agent."""
     pairs: list[tuple[str, str]] = []
-    last_user: Optional[str] = None
+    last_user: str | None = None
     for m in history or []:
         role = m.get("role")
         content = m.get("content", "") if isinstance(m, dict) else ""
@@ -359,14 +398,16 @@ def _msgs_to_tuples(history: list) -> list[tuple[str, str]]:
     return pairs
 
 
-def chat_handler(message: str, history: list, analysis: Optional[DocAnalysis]):
+def chat_handler(message: str, history: list, analysis: DocAnalysis | None):
     history = list(history or [])
     if not analysis:
         history.append({"role": "user", "content": message})
-        history.append({
-            "role": "assistant",
-            "content": "Please analyse a contract first using the Analyse tab.",
-        })
+        history.append(
+            {
+                "role": "assistant",
+                "content": "Please analyse a contract first using the Analyse tab.",
+            }
+        )
         return history
     if not message or not message.strip():
         return history
@@ -428,7 +469,8 @@ def build_app() -> gr.Blocks:
                     samples_dir = Path(__file__).parent / "samples"
                     if samples_dir.exists():
                         samples = sorted(
-                            str(p) for p in samples_dir.iterdir()
+                            str(p)
+                            for p in samples_dir.iterdir()
                             if p.suffix.lower() in {".pdf", ".docx"}
                         )
                         if samples:
@@ -448,9 +490,7 @@ def build_app() -> gr.Blocks:
                 clauses_html = gr.HTML()
 
         with gr.Tab("2. Scenario Simulator"):
-            gr.Markdown(
-                "Ask 'what if' questions. Answers cite the specific clauses they rely on."
-            )
+            gr.Markdown("Ask 'what if' questions. Answers cite the specific clauses they rely on.")
             chatbot = gr.Chatbot(
                 height=420,
                 label="LexGuard scenario chat",

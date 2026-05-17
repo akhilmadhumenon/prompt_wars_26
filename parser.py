@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import re
 from dataclasses import dataclass, field
-from typing import List, Optional
 
 from pypdf import PdfReader
 
@@ -16,8 +16,8 @@ class Clause:
 
     id: int
     text: str
-    page: Optional[int] = None
-    heading: Optional[str] = None
+    page: int | None = None
+    heading: str | None = None
     char_start: int = 0
     char_end: int = 0
     metadata: dict = field(default_factory=dict)
@@ -30,9 +30,9 @@ def _clean_text(raw: str) -> str:
     return raw.strip()
 
 
-def extract_text_pdf(data: bytes) -> List[tuple[int, str]]:
+def extract_text_pdf(data: bytes) -> list[tuple[int, str]]:
     """Return list of (page_number, page_text) for a PDF. Pages are 1-indexed."""
-    pages: List[tuple[int, str]] = []
+    pages: list[tuple[int, str]] = []
     reader = PdfReader(io.BytesIO(data))
     for idx, page in enumerate(reader.pages, start=1):
         try:
@@ -43,15 +43,12 @@ def extract_text_pdf(data: bytes) -> List[tuple[int, str]]:
     return pages
 
 
-def extract_text_docx(data: bytes) -> List[tuple[int, str]]:
+def extract_text_docx(data: bytes) -> list[tuple[int, str]]:
     """DOCX has no real pages; we return ([1, full_text]) and rely on clause splitter."""
     from docx import Document  # imported lazily so app loads even if docx is broken
 
     doc = Document(io.BytesIO(data))
-    parts: List[str] = []
-    for para in doc.paragraphs:
-        if para.text.strip():
-            parts.append(para.text)
+    parts: list[str] = [p.text for p in doc.paragraphs if p.text.strip()]
     for table in doc.tables:
         for row in table.rows:
             row_text = " | ".join(cell.text.strip() for cell in row.cells if cell.text.strip())
@@ -60,18 +57,18 @@ def extract_text_docx(data: bytes) -> List[tuple[int, str]]:
     return [(1, _clean_text("\n".join(parts)))]
 
 
-def extract_text_ocr(data: bytes) -> List[tuple[int, str]]:
+def extract_text_ocr(data: bytes) -> list[tuple[int, str]]:
     """OCR fallback (pytesseract). Best-effort; returns [] if OCR stack missing."""
     try:
-        from pdf2image import convert_from_bytes
         import pytesseract
+        from pdf2image import convert_from_bytes
     except Exception:
         return []
     try:
         images = convert_from_bytes(data, dpi=200)
     except Exception:
         return []
-    pages: List[tuple[int, str]] = []
+    pages: list[tuple[int, str]] = []
     for idx, img in enumerate(images, start=1):
         try:
             text = pytesseract.image_to_string(img)
@@ -81,7 +78,7 @@ def extract_text_ocr(data: bytes) -> List[tuple[int, str]]:
     return pages
 
 
-def extract_text_cloud_vision(data: bytes) -> List[tuple[int, str]]:
+def extract_text_cloud_vision(data: bytes) -> list[tuple[int, str]]:
     """Google Cloud Vision OCR fallback (Document Text Detection).
 
     Used only if pypdf and pytesseract both come up empty. Requires
@@ -106,7 +103,8 @@ def extract_text_cloud_vision(data: bytes) -> List[tuple[int, str]]:
         return []
 
     import io as _io
-    pages: List[tuple[int, str]] = []
+
+    pages: list[tuple[int, str]] = []
     for idx, img in enumerate(images, start=1):
         buf = _io.BytesIO()
         try:
@@ -134,26 +132,25 @@ _HEADING_PATTERNS = [
 ]
 
 
-def _split_into_clauses(text: str) -> List[str]:
+def _split_into_clauses(text: str) -> list[str]:
     """Split a document into clause-sized chunks using headings, then paragraphs as fallback."""
     if not text.strip():
         return []
 
-    indices: List[int] = [0]
+    indices: list[int] = [0]
     for pat in _HEADING_PATTERNS:
-        for m in pat.finditer(text):
-            indices.append(m.start())
+        indices.extend(m.start() for m in pat.finditer(text))
     indices = sorted(set(indices))
 
-    raw_chunks: List[str]
+    raw_chunks: list[str]
     if len(indices) >= 3:  # heading split looks reasonable
         indices.append(len(text))
-        raw_chunks = [text[indices[i]:indices[i + 1]].strip() for i in range(len(indices) - 1)]
+        raw_chunks = [text[indices[i] : indices[i + 1]].strip() for i in range(len(indices) - 1)]
     else:
         raw_chunks = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
 
     # Merge tiny fragments (< 25 chars) into the previous chunk
-    merged: List[str] = []
+    merged: list[str] = []
     for ch in raw_chunks:
         if not ch:
             continue
@@ -163,7 +160,7 @@ def _split_into_clauses(text: str) -> List[str]:
             merged.append(ch)
 
     # Split overly long chunks (> 1800 chars) at sentence boundaries
-    final: List[str] = []
+    final: list[str] = []
     for ch in merged:
         if len(ch) <= 1800:
             final.append(ch)
@@ -181,14 +178,14 @@ def _split_into_clauses(text: str) -> List[str]:
     return final
 
 
-def _heading_for(chunk: str) -> Optional[str]:
+def _heading_for(chunk: str) -> str | None:
     first_line = chunk.split("\n", 1)[0].strip()
     if 0 < len(first_line) <= 120:
         return first_line
     return None
 
 
-def parse_document(filename: str, data: bytes) -> tuple[str, List[Clause]]:
+def parse_document(filename: str, data: bytes) -> tuple[str, list[Clause]]:
     """Top-level entry. Returns (full_text, clauses).
 
     Strategy:
@@ -197,7 +194,7 @@ def parse_document(filename: str, data: bytes) -> tuple[str, List[Clause]]:
       - else : try PDF then DOCX
     """
     name = (filename or "").lower()
-    pages: List[tuple[int, str]] = []
+    pages: list[tuple[int, str]] = []
 
     if name.endswith(".pdf"):
         pages = extract_text_pdf(data)
@@ -225,10 +222,8 @@ def parse_document(filename: str, data: bytes) -> tuple[str, List[Clause]]:
         except Exception:
             pages = []
         if not pages or sum(len(p) for _, p in pages) < 50:
-            try:
+            with contextlib.suppress(Exception):
                 pages = extract_text_docx(data)
-            except Exception:
-                pass
 
     if not pages:
         return "", []
@@ -236,9 +231,9 @@ def parse_document(filename: str, data: bytes) -> tuple[str, List[Clause]]:
     full_text = "\n\n".join(p for _, p in pages if p).strip()
 
     # Build (page_index_for_offset) map so we can attribute each clause to a page
-    page_offsets: List[tuple[int, int]] = []  # (page_num, end_offset)
+    page_offsets: list[tuple[int, int]] = []  # (page_num, end_offset)
     cursor = 0
-    pieces: List[str] = []
+    pieces: list[str] = []
     for page_num, page_text in pages:
         if not page_text:
             continue
@@ -249,7 +244,7 @@ def parse_document(filename: str, data: bytes) -> tuple[str, List[Clause]]:
         page_offsets.append((page_num, cursor))
 
     chunks = _split_into_clauses(full_text)
-    clauses: List[Clause] = []
+    clauses: list[Clause] = []
     search_from = 0
     for i, chunk in enumerate(chunks):
         offset = full_text.find(chunk, search_from)

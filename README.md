@@ -4,11 +4,12 @@ emoji: ⚖️
 colorFrom: indigo
 colorTo: purple
 sdk: gradio
-sdk_version: 5.0.0
+sdk_version: 5.50.0
+python_version: "3.11"
 app_file: app.py
 pinned: false
 license: mit
-short_description: Adversarial multi-agent contract analyzer with Cloud Vision OCR
+short_description: Adversarial multi-agent contract analyzer
 ---
 
 # LexGuard - AI Rights & Contract Intelligence
@@ -17,7 +18,7 @@ short_description: Adversarial multi-agent contract analyzer with Cloud Vision O
 >
 > An Advocate agent argues for *you*, a Counterparty-Lens agent argues against, and a Judge agent rules with a calibrated severity score, plain-language explanation, and a **redlined alternative clause** you can paste back into the negotiation.
 
-[Live demo (Cloud Run)](#) | [Live demo (HF Spaces backup)](#) | [60-second pitch video](#)
+**Live demo:** [huggingface.co/spaces/d3kuga/lexguard](https://huggingface.co/spaces/d3kuga/lexguard) | Cloud Run URL coming next | [60-second pitch video](#)
 
 ---
 
