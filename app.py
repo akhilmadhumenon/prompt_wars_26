@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -281,6 +282,10 @@ def _empty_outputs():
     )
 
 
+_MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB hard cap before we touch Gemini
+_ALLOWED_SUFFIXES = {".pdf", ".docx"}
+
+
 def analyse_handler(file_obj, progress=gr.Progress(track_tqdm=False)):
     if file_obj is None:
         empty = _empty_outputs()
@@ -289,7 +294,18 @@ def analyse_handler(file_obj, progress=gr.Progress(track_tqdm=False)):
     path = Path(file_obj.name if hasattr(file_obj, "name") else file_obj)
     if not path.exists():
         empty = _empty_outputs()
-        return (*empty[:-1], f"File not found: {path}")
+        return (*empty[:-1], "File not found.")
+    if path.suffix.lower() not in _ALLOWED_SUFFIXES:
+        empty = _empty_outputs()
+        return (*empty[:-1], "Only .pdf and .docx files are supported.")
+    file_size = path.stat().st_size
+    if file_size > _MAX_FILE_BYTES:
+        empty = _empty_outputs()
+        size_mb = file_size / (1024 * 1024)
+        return (*empty[:-1], f"File too large ({size_mb:.1f} MB). Maximum is 10 MB.")
+    if file_size == 0:
+        empty = _empty_outputs()
+        return (*empty[:-1], "File is empty.")
     data = path.read_bytes()
 
     def _cb(frac, msg):
@@ -306,7 +322,7 @@ def analyse_handler(file_obj, progress=gr.Progress(track_tqdm=False)):
 
     # Save markdown report next to a temp file Gradio can serve
     report_md = _markdown_report(analysis)
-    report_path = Path("/tmp") / f"lexguard_report_{analysis.file_hash}.md"
+    report_path = Path(tempfile.gettempdir()) / f"lexguard_report_{analysis.file_hash}.md"
     report_path.write_text(report_md, encoding="utf-8")
 
     status = (

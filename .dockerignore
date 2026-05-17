@@ -1,0 +1,53 @@
+# Build context exclusions for Cloud Build / docker build.
+# Keeps the upload tiny (<10MB requirement) and avoids leaking local secrets.
+
+.git
+.gitignore
+.gitattributes
+
+# Local Python virtualenv & caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# IDE / OS junk
+.idea/
+.vscode/
+.DS_Store
+.cursor/
+.cursorignore
+
+# Local secrets - NEVER ship these into the image
+.env
+.env.*
+*.pem
+*.key
+service-account*.json
+
+# Test & dev-only artefacts
+tests/
+flagged/
+.gradio/
+
+# Build artefacts
+dist/
+build/
+*.egg-info/
+
+# Docs that don't need to be in the image (README is small enough to keep)
+PROBLEM\ STATEMENT*.pdf
+*.pdf
+
+# Cloud assets that don't need to be in the image
+deploy.sh
+.github/
+
+# Sample contracts - keep .txt only since DOCX is regenerable by build_samples.py
+# (uncomment the next line if you need the image even smaller)
+# samples/*.docx

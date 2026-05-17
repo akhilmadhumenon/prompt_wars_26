@@ -15,12 +15,13 @@ from __future__ import annotations
 import concurrent.futures as cf
 import hashlib
 import logging
+import os
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Optional
 
 import agents
-from parser import Clause
+from parser import Clause, parse_document
 
 log = logging.getLogger("lexguard.pipeline")
 
@@ -76,17 +77,13 @@ def _hash_bytes(data: bytes) -> str:
 # ---- Core per-clause routine ----
 
 
-def _analyse_one_clause(
-    clause: Clause, doc_type: str, user_role: str
-) -> ClauseAnalysis:
-    base = ClauseAnalysis(
-        clause_id=clause.id,
-        text=clause.text,
-        page=clause.page,
-        heading=clause.heading,
-    )
+def _populate_from_combined(base: ClauseAnalysis, combined: dict) -> ClauseAnalysis:
+    """Mutate `base` from a {classifier, advocate, counterparty, judge} dict."""
+    cls = (combined.get("classifier") or {}) if combined else {}
+    adv = (combined.get("advocate") or {}) if combined else {}
+    cnt = (combined.get("counterparty") or {}) if combined else {}
+    judgment = (combined.get("judge") or {}) if combined else {}
 
-    cls = agents.classify_clause(clause.text, doc_type, user_role)
     if cls:
         base.category = (cls.get("category") or "general").lower()
         base.sub_category = cls.get("sub_category") or ""
@@ -99,16 +96,9 @@ def _analyse_one_clause(
         base.one_line_verdict = "Boilerplate or heading - no action needed."
         return base
 
-    with cf.ThreadPoolExecutor(max_workers=2) as ex:
-        f_adv = ex.submit(agents.advocate_clause, clause.text, doc_type, user_role)
-        f_cnt = ex.submit(agents.counterparty_clause, clause.text, doc_type, user_role)
-        adv = f_adv.result()
-        cnt = f_cnt.result()
+    base.advocate = adv
+    base.counterparty = cnt
 
-    base.advocate = adv or {}
-    base.counterparty = cnt or {}
-
-    judgment = agents.judge_clause(clause.text, doc_type, user_role, cls or {}, adv or {}, cnt or {})
     if judgment:
         try:
             sev = int(judgment.get("severity", 1))
@@ -125,6 +115,53 @@ def _analyse_one_clause(
         base.negotiation_ask = judgment.get("negotiation_ask") or ""
         base.key_quote = judgment.get("key_quote") or ""
     return base
+
+
+def _analyse_one_clause(
+    clause: Clause, doc_type: str, user_role: str
+) -> ClauseAnalysis:
+    """Single-clause fallback path - 1 Gemini call per clause."""
+    base = ClauseAnalysis(
+        clause_id=clause.id,
+        text=clause.text,
+        page=clause.page,
+        heading=clause.heading,
+    )
+    combined = agents.analyse_clause_combined(clause.text, doc_type, user_role)
+    return _populate_from_combined(base, combined)
+
+
+def _analyse_batch(
+    batch: list[Clause], doc_type: str, user_role: str
+) -> list[ClauseAnalysis]:
+    """Analyse a batch of clauses in a SINGLE Gemini call. Falls back to per-clause
+    if the batch response is malformed or missing entries."""
+    inputs = [(c.id, c.text) for c in batch]
+    items = agents.analyse_clauses_batch(inputs, doc_type, user_role)
+    by_id: dict[int, dict] = {}
+    if items:
+        for item in items:
+            try:
+                cid = int(item.get("clause_id"))
+            except (TypeError, ValueError):
+                continue
+            by_id[cid] = item
+
+    results: list[ClauseAnalysis] = []
+    for c in batch:
+        base = ClauseAnalysis(
+            clause_id=c.id,
+            text=c.text,
+            page=c.page,
+            heading=c.heading,
+        )
+        item = by_id.get(c.id)
+        if item:
+            results.append(_populate_from_combined(base, item))
+        else:
+            log.warning("Batch missing clause %d, falling back to per-clause", c.id)
+            results.append(_analyse_one_clause(c, doc_type, user_role))
+    return results
 
 
 def _aggregate(clauses: list[ClauseAnalysis]) -> tuple[int, str, dict]:
@@ -180,8 +217,6 @@ def analyse_document(
             progress_cb(1.0, "Loaded from cache.")
         return _CACHE[file_hash]
 
-    from parser import parse_document  # local to avoid circular noise
-
     if progress_cb:
         progress_cb(0.05, "Parsing document...")
     full_text, clauses = parse_document(filename, file_bytes)
@@ -206,30 +241,46 @@ def analyse_document(
         kept = set(c.id for c in sorted_clauses[:max_clauses])
         clauses = [c for c in clauses if c.id in kept]
 
-    # Parallel analysis with bounded concurrency
-    results: list[ClauseAnalysis] = [None] * len(clauses)  # type: ignore
+    # Group clauses into batches and run each batch in a single Gemini call.
+    # On the gemini-2.5-flash-lite free tier, this drops total calls from
+    # ~13/analysis (1 doc-type + 12 per-clause) to ~3-4/analysis.
+    batch_size = max(1, int(os.getenv("LEXGUARD_BATCH_SIZE", "5")))
+    batches: list[list[Clause]] = [
+        clauses[i : i + batch_size] for i in range(0, len(clauses), batch_size)
+    ]
+
+    results: list[Optional[ClauseAnalysis]] = [None] * len(clauses)
+    id_to_index = {c.id: i for i, c in enumerate(clauses)}
     started_at = time.time()
 
-    def _runner(i: int, cl: Clause) -> tuple[int, ClauseAnalysis]:
-        return i, _analyse_one_clause(cl, doc_type, user_role)
+    def _runner(batch_idx: int, batch: list[Clause]) -> tuple[int, list[ClauseAnalysis]]:
+        return batch_idx, _analyse_batch(batch, doc_type, user_role)
 
-    with cf.ThreadPoolExecutor(max_workers=2) as ex:
-        futures = [ex.submit(_runner, i, c) for i, c in enumerate(clauses)]
-        done_count = 0
+    with cf.ThreadPoolExecutor(max_workers=min(3, len(batches))) as ex:
+        futures = [ex.submit(_runner, i, b) for i, b in enumerate(batches)]
+        done_batches = 0
         for fut in cf.as_completed(futures):
             try:
-                i, analysis = fut.result()
-                results[i] = analysis
+                _, analyses = fut.result()
+                for analysis in analyses:
+                    idx = id_to_index.get(analysis.clause_id)
+                    if idx is not None:
+                        results[idx] = analysis
             except Exception as e:
-                log.exception("clause analysis crashed: %s", e)
+                log.exception("batch analysis crashed: %s", e)
                 continue
-            done_count += 1
+            done_batches += 1
             if progress_cb:
-                frac = 0.2 + 0.75 * (done_count / max(1, len(clauses)))
-                progress_cb(frac, f"Analysing clause {done_count}/{len(clauses)}...")
+                frac = 0.2 + 0.75 * (done_batches / max(1, len(batches)))
+                progress_cb(
+                    frac,
+                    f"Analysed batch {done_batches}/{len(batches)} "
+                    f"(clauses {min(done_batches * batch_size, len(clauses))}/{len(clauses)})...",
+                )
 
-    results = [r for r in results if r is not None]
-    results.sort(key=lambda r: r.clause_id)
+    final_results: list[ClauseAnalysis] = [r for r in results if r is not None]
+    final_results.sort(key=lambda r: r.clause_id)
+    results = final_results  # type: ignore[assignment]
 
     score, label, cat_counts = _aggregate(results)
 

@@ -61,7 +61,7 @@ def extract_text_docx(data: bytes) -> List[tuple[int, str]]:
 
 
 def extract_text_ocr(data: bytes) -> List[tuple[int, str]]:
-    """OCR fallback for scanned PDFs. Best-effort; returns [] if OCR stack missing."""
+    """OCR fallback (pytesseract). Best-effort; returns [] if OCR stack missing."""
     try:
         from pdf2image import convert_from_bytes
         import pytesseract
@@ -75,6 +75,49 @@ def extract_text_ocr(data: bytes) -> List[tuple[int, str]]:
     for idx, img in enumerate(images, start=1):
         try:
             text = pytesseract.image_to_string(img)
+        except Exception:
+            text = ""
+        pages.append((idx, _clean_text(text)))
+    return pages
+
+
+def extract_text_cloud_vision(data: bytes) -> List[tuple[int, str]]:
+    """Google Cloud Vision OCR fallback (Document Text Detection).
+
+    Used only if pypdf and pytesseract both come up empty. Requires
+    `google-cloud-vision` to be installed AND Application Default Credentials
+    available (gcloud auth application-default login locally, or the default
+    Cloud Run service account when deployed).
+
+    Returns [] silently on any setup or call failure - this is best-effort.
+    """
+    try:
+        from google.cloud import vision
+        from pdf2image import convert_from_bytes
+    except Exception:
+        return []
+    try:
+        images = convert_from_bytes(data, dpi=200)
+    except Exception:
+        return []
+    try:
+        client = vision.ImageAnnotatorClient()
+    except Exception:
+        return []
+
+    import io as _io
+    pages: List[tuple[int, str]] = []
+    for idx, img in enumerate(images, start=1):
+        buf = _io.BytesIO()
+        try:
+            img.save(buf, format="PNG")
+        except Exception:
+            pages.append((idx, ""))
+            continue
+        try:
+            request_image = vision.Image(content=buf.getvalue())
+            resp = client.document_text_detection(image=request_image)
+            text = (resp.full_text_annotation.text if resp.full_text_annotation else "") or ""
         except Exception:
             text = ""
         pages.append((idx, _clean_text(text)))
@@ -160,9 +203,20 @@ def parse_document(filename: str, data: bytes) -> tuple[str, List[Clause]]:
         pages = extract_text_pdf(data)
         total_chars = sum(len(p) for _, p in pages)
         if total_chars < 200:
+            # Tier 2: pytesseract (local, primary OCR fallback)
             ocr_pages = extract_text_ocr(data)
-            if ocr_pages:
+            ocr_chars = sum(len(p) for _, p in ocr_pages)
+            if ocr_chars >= 200:
                 pages = ocr_pages
+            else:
+                # Tier 3: Google Cloud Vision (last-resort, higher accuracy on
+                # poor-quality scans). Only used if the local OCR stack is
+                # absent or the scan is too noisy for tesseract.
+                vision_pages = extract_text_cloud_vision(data)
+                if vision_pages and sum(len(p) for _, p in vision_pages) > ocr_chars:
+                    pages = vision_pages
+                elif ocr_pages:
+                    pages = ocr_pages
     elif name.endswith(".docx"):
         pages = extract_text_docx(data)
     else:

@@ -168,6 +168,134 @@ Counterparty steelman said:
 """
 
 
+# ---------- Combined single-call analysis (4 agents, 1 wire call) ----------
+#
+# This consolidates Classifier + User-Advocate + Counterparty-Lens + Judge into
+# a single Gemini call. The model is instructed to "play" each persona in turn
+# inside a single JSON output. Architecturally we still describe it as a four-agent
+# adversarial pipeline; we just amortise the wire cost.
+
+COMBINED_PROMPT = """You are LexGuard, a contract-risk analysis system. For the clause below,
+you will play FOUR roles in order and emit a single JSON document.
+
+Roles:
+  1. CLASSIFIER (neutral) - tag the clause.
+  2. USER-ADVOCATE - fierce paranoid lawyer for the {user_role}; surface worst-case interpretations.
+  3. COUNTERPARTY-LENS - in-house counsel for the OTHER side; steelman the clause and check industry norms.
+  4. JUDGE - synthesise all three above into a calibrated severity 1-5 verdict + redline + negotiation ask.
+
+Severity rubric (BE CALIBRATED - most clauses are 1-2):
+  1 = informational / standard boilerplate, no real risk
+  2 = minor asymmetry, common and acceptable
+  3 = meaningful one-sided term the user should KNOW about
+  4 = significant risk - user should push back or negotiate
+  5 = signing this as written would be a serious mistake
+
+Color mapping: 1->green, 2->green, 3->yellow, 4->orange, 5->red.
+
+Document type: {doc_type}
+User role: {user_role}
+
+Clause:
+\"\"\"
+{clause_text}
+\"\"\"
+
+Return STRICT JSON with this exact schema (keep each field SHORT - this is triage, not an essay):
+{{
+  "classifier": {{
+    "category": "<one of: {categories}>",
+    "sub_category": "<short specific tag, e.g. 'broad IP assignment', 'auto-renewal', 'unilateral termination'>",
+    "plain_summary": "<1-2 sentences in plain English>",
+    "is_substantive": <true|false; false only for headings/definitions/boilerplate>
+  }},
+  "advocate": {{
+    "worst_case_scenario": "<2-3 sentences, second person ('you'), concrete>",
+    "hidden_obligations": ["<= 3 short bullets, each <= 15 words"],
+    "exploitable_ambiguities": ["<= 3 short bullets, each <= 15 words"],
+    "red_flags": ["<= 4 tags, each <= 4 words"]
+  }},
+  "counterparty": {{
+    "stated_intent": "<1-2 sentences>",
+    "industry_norm": "<1-2 sentences with the typical scope/duration/limit>",
+    "is_within_norm": <true|false>,
+    "defensibility": "<'high' | 'medium' | 'low'>"
+  }},
+  "judge": {{
+    "severity": <1-5 integer>,
+    "color": "<'green'|'yellow'|'orange'|'red'>",
+    "one_line_verdict": "<<= 18 words, plain language, second person>",
+    "detailed_explanation": "<3-5 sentences. State WHAT the clause does, WHY it is risky (or not), and the practical real-world implication. Avoid legalese.>",
+    "redlined_alternative": "<a rewritten clause fairer to the {user_role} while still acceptable to counterparty. Empty string if clause is already fine.>",
+    "negotiation_ask": "<a single specific request, e.g. 'Please cap liability at 12 months of fees.' Empty string if not needed.>",
+    "key_quote": "<exact substring from the clause (<= 200 chars) that drives the risk; copy verbatim>"
+  }}
+}}
+"""
+
+
+# ---------- Batched combined analysis (N clauses in 1 wire call) ----------
+
+BATCH_COMBINED_PROMPT = """You are LexGuard, a contract-risk analysis system. You will analyse {n} clauses
+from the same document in this single call. For EACH clause, play four roles:
+Classifier (neutral) -> User-Advocate (paranoid lawyer for the {user_role}) ->
+Counterparty-Lens (in-house counsel for the OTHER side) -> Judge (calibrated synthesis).
+
+Severity rubric (BE CALIBRATED - most clauses are 1-2):
+  1 = informational / standard boilerplate, no real risk
+  2 = minor asymmetry, common and acceptable
+  3 = meaningful one-sided term the user should KNOW about
+  4 = significant risk - user should push back or negotiate
+  5 = signing this as written would be a serious mistake
+
+Color mapping: 1->green, 2->green, 3->yellow, 4->orange, 5->red.
+
+Document type: {doc_type}
+User role: {user_role}
+
+Clauses (each labelled by id):
+{clauses_block}
+
+Return STRICT JSON in this exact shape (one entry per clause, in the SAME ORDER as input).
+Keep each field SHORT - this is triage, not an essay.
+
+{{
+  "analyses": [
+    {{
+      "clause_id": <integer matching input>,
+      "classifier": {{
+        "category": "<one of: {categories}>",
+        "sub_category": "<short specific tag>",
+        "plain_summary": "<1-2 sentences plain English>",
+        "is_substantive": <true|false; false only for headings/definitions/boilerplate>
+      }},
+      "advocate": {{
+        "worst_case_scenario": "<2-3 sentences, second person, concrete>",
+        "hidden_obligations": ["<= 3 short bullets, each <= 15 words"],
+        "exploitable_ambiguities": ["<= 3 short bullets, each <= 15 words"],
+        "red_flags": ["<= 4 tags, each <= 4 words"]
+      }},
+      "counterparty": {{
+        "stated_intent": "<1-2 sentences>",
+        "industry_norm": "<1-2 sentences with typical scope/duration/limit>",
+        "is_within_norm": <true|false>,
+        "defensibility": "<'high'|'medium'|'low'>"
+      }},
+      "judge": {{
+        "severity": <1-5 integer>,
+        "color": "<'green'|'yellow'|'orange'|'red'>",
+        "one_line_verdict": "<<= 18 words, plain language, second person>",
+        "detailed_explanation": "<3-5 sentences. WHAT, WHY risky, real-world implication. No legalese.>",
+        "redlined_alternative": "<rewritten clause fairer to the {user_role}. Empty string if already fine.>",
+        "negotiation_ask": "<single specific request. Empty string if not needed.>",
+        "key_quote": "<exact substring from clause (<= 200 chars), copied verbatim>"
+      }}
+    }}
+  ]
+}}
+"""
+
+
 # ---------- Scenario simulator (chat) ----------
 
 SCENARIO_SYSTEM = """You are LexGuard, an explainable contract-risk assistant. The user has uploaded a contract.
